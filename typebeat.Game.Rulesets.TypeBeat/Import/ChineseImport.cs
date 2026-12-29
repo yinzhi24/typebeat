@@ -3,9 +3,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using ToolGood.Words;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -35,8 +32,19 @@ namespace typebeat.Game.Rulesets.TypeBeat.Import
                 while (reader.ReadLine() is string line)
                 {
                     string[] fields = line.Split(' ');
-                    Readings.Add(fields[0], fields[1..]);
-                    MaxLength = Math.Max(MaxLength, fields[0].Length);
+                    if (char.IsAsciiLetter(fields[0][0]))
+                    {
+                        foreach (Rune rune in fields[1].EnumerateRunes())
+                        {
+                            Readings.Add(rune.ToString(), new[] { fields[0] });
+                            MaxLength = Math.Max(MaxLength, rune.Utf16SequenceLength);
+                        }
+                    }
+                    else
+                    {
+                        Readings.Add(fields[0], fields[1..]);
+                        MaxLength = Math.Max(MaxLength, fields[0].Length);
+                    }
                 }
             }
         }
@@ -47,6 +55,8 @@ namespace typebeat.Game.Rulesets.TypeBeat.Import
         private static bool han(Rune rune) => rune.Value is 0x3007 or >= 0x3400 and <= 0x4dbf
             or >= 0x4e00 and <= 0x9fff or >= 0xf900 and <= 0xfaff or >= 0x20000 and <= 0x2fa1f
             or >= 0x30000 and <= 0x3347f;
+
+        internal static bool ContainsHan(string source) => source.EnumerateRunes().Any(han);
 
         internal static bool IsSyllable(string? original, string? language)
             => enabled(language) && original != null && original.EnumerateRunes().Count(han) == 1;
@@ -97,66 +107,6 @@ namespace typebeat.Game.Rulesets.TypeBeat.Import
 
         private ChineseImport(string line)
         {
-            var run = new StringBuilder();
-            foreach (var rune in line.EnumerateRunes())
-            {
-                if (han(rune))
-                    run.Append(rune.ToString());
-                else
-                    flush();
-            }
-            flush();
-
-            void flush()
-            {
-                if (run.Length == 0)
-                    return;
-
-                // Convert a lookup copy only. The editor retains the exact source and its timestamps.
-                string original = run.ToString();
-                run.Clear();
-                string simplified = WordsHelper.ToSimplifiedChinese(original, 0);
-                string[] readings = WordsHelper.GetPinyinList(simplified, false);
-                int count = original.EnumerateRunes().Count();
-
-                if (readings.Length != count || simplified.EnumerateRunes().Count() != count)
-                {
-                    // Never let a length-changing conversion shift later syllables.
-                    foreach (var rune in original.EnumerateRunes())
-                        syllables.Enqueue(normalise(WordsHelper.GetPinyin(rune.ToString(), false)));
-                    return;
-                }
-
-                int i = 0;
-                for (int offset = 0; offset < simplified.Length; i++)
-                {
-                    var rest = simplified.AsSpan(offset);
-                    string reading = readings[i];
-                    if (rest.StartsWith("看着", StringComparison.Ordinal) || rest.StartsWith("看著", StringComparison.Ordinal))
-                        readings[i + 1] = "zhe";
-                    if (rest.StartsWith("行长", StringComparison.Ordinal))
-                    {
-                        reading = "hang";
-                        readings[i + 1] = "zhang";
-                    }
-                    if (rest.StartsWith("音乐", StringComparison.Ordinal))
-                        readings[i + 1] = "yue";
-                    if (rest[0] == '〇')
-                        reading = "ling";
-                    if (rest[0] == '谁')
-                        reading = "shei";
-                    if (simplified == "行")
-                        reading = "xing";
-
-                    syllables.Enqueue(normalise(reading));
-                    offset += Rune.GetRuneAt(simplified, offset).Utf16SequenceLength;
-                }
-            }
-        }
-
-        private static string? normalise(string? value)
-            => !string.IsNullOrEmpty(value) && value.All(char.IsAsciiLetter) ? value.ToLowerInvariant() : null;
-
             var data = dictionary.Value;
             var lookup = data.Readings.GetAlternateLookup<ReadOnlySpan<char>>();
 
